@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Map Real-Time</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { font-family: Arial, sans-serif; margin: 0; background: #031927; color: #C8E0F4; }
+        header { padding: 14px 20px; background: #06263b; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+        h1 { margin: 0; font-size: 18px; color: #9DD1F1; }
+        .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .btn-mode, .nav-link {
+            background: #0d3a57;
+            color: #ffffff;
+            border: 1px solid #2b6388;
+            text-decoration: none;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-mode.active { background: #9DD1F1; color: #031927; border-color: #9DD1F1; }
+        .badge { background: #128C7E; color: #fff; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: bold; }
+        .container { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; }
+        #map { flex: 2; min-width: 300px; height: 75vh; border-radius: 10px; border: 1px solid #1b3b52; }
+        .sidebar { flex: 1; min-width: 270px; background: #06263b; border-radius: 10px; padding: 14px; max-height: 75vh; overflow-y: auto; box-sizing: border-box; }
+        .place-item { background: #031927; border: 1px solid #1b3b52; border-radius: 8px; padding: 12px; margin-bottom: 10px; cursor: pointer; }
+        .place-item:hover { border-color: #9DD1F1; }
+        .place-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+        .place-title { font-weight: bold; color: #9DD1F1; }
+        .place-class { font-size: 12px; font-weight: bold; color: #9DD1F1; margin-bottom: 4px; }
+        .place-spot { font-size: 13px; font-weight: bold; color: #ffd166; margin-bottom: 3px; }
+        .place-address { font-size: 12px; color: #ffffff; margin-bottom: 4px; line-height: 1.4; }
+        .place-meta { font-size: 11px; color: #C8E0F4; opacity: 0.9; line-height: 1.4; }
+        .btn-del { background: #BA1200; color: #ffffff; border: none; border-radius: 5px; padding: 4px 8px; font-size: 11px; font-weight: bold; cursor: pointer; }
+        .btn-del:hover { background: #8f0e00; }
+
+        .leaflet-tooltip.device-label {
+            background: rgba(3, 25, 39, 0.92);
+            color: #ffffff;
+            border: 1px solid #9DD1F1;
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 11px;
+            font-weight: bold;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Live Map Real-Time</h1>
+        <div class="controls">
+            <button type="button" class="btn-mode active" id="btn-osm">🗺️ Peta (Maps)</button>
+            <button type="button" class="btn-mode" id="btn-sat">🛰️ Satelit (Earth)</button>
+            <a href="/" class="nav-link">+ Form Peserta</a>
+            <span class="badge" id="count-badge">0 Titik</span>
+        </div>
+    </header>
+
+    <main class="container">
+        <section id="map" aria-label="Peta Lokasi"></section>
+
+        <aside class="sidebar">
+            <div id="place-list">
+                <p>Memuat titik lokasi...</p>
+            </div>
+        </aside>
+    </main>
+
+    <template id="device-card-template">
+        <article class="place-item">
+            <div class="place-header">
+                <span class="place-title" data-field="name"></span>
+                <button type="button" class="btn-del" data-action="delete">Hapus</button>
+            </div>
+            <div class="place-class">Kelas: <span data-field="kelas"></span></div>
+            <div class="place-spot" data-field="spot"></div>
+            <div class="place-address" data-field="address"></div>
+            <div class="place-meta">
+                <div>Status: <span data-field="status"></span></div>
+                <div>Koord: <span data-field="coords"></span></div>
+            </div>
+        </article>
+    </template>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map', { maxZoom: 19 }).setView([-7.81175, 111.99726], 16);
+
+        // Layer 1: OpenStreetMap (tampilan peta jalan + nama tempat & jalan jelas seperti Maps)
+        const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19
+        });
+
+        // Layer 2: Esri World Imagery (Earth / Satelit bersih tanpa watermark API key)
+        const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri',
+            maxNativeZoom: 17,
+            maxZoom: 19
+        });
+
+        // Default pakai Peta (Maps) agar nama jalan & tempat jelas
+        osmLayer.addTo(map);
+
+        const btnOsm = document.getElementById('btn-osm');
+        const btnSat = document.getElementById('btn-sat');
+
+        btnOsm.addEventListener('click', () => {
+            if (!map.hasLayer(osmLayer)) map.addLayer(osmLayer);
+            if (map.hasLayer(satLayer)) map.removeLayer(satLayer);
+            btnOsm.classList.add('active');
+            btnSat.classList.remove('active');
+        });
+
+        btnSat.addEventListener('click', () => {
+            if (!map.hasLayer(satLayer)) map.addLayer(satLayer);
+            if (map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+            btnSat.classList.add('active');
+            btnOsm.classList.remove('active');
+        });
+
+        const deviceMarkers = {};
+        const deviceTrails = {};
+        const deviceColors = ['#ff3b30', '#34c759', '#ffcc00', '#af52de', '#ff9500', '#5ac8fa'];
+        const placeCache = {};
+        let firstLoad = true;
+
+        function getDeviceColor(id) {
+            return deviceColors[Number(id) % deviceColors.length];
+        }
+
+        function animateMarkerMove(marker, targetLatLng, duration = 800) {
+            const startLatLng = marker.getLatLng();
+            if (startLatLng.lat === targetLatLng[0] && startLatLng.lng === targetLatLng[1]) return;
+
+            const startTime = performance.now();
+            function step(now) {
+                const progress = Math.min((now - startTime) / duration, 1);
+                const lat = startLatLng.lat + (targetLatLng[0] - startLatLng.lat) * progress;
+                const lng = startLatLng.lng + (targetLatLng[1] - startLatLng.lng) * progress;
+                marker.setLatLng([lat, lng]);
+                if (progress < 1) requestAnimationFrame(step);
+            }
+            requestAnimationFrame(step);
+        }
+
+        function extractExactPlace(data, lat, lon) {
+            const addr = data.address || {};
+            const specificName =
+                addr.amenity ||
+                addr.building ||
+                addr.shop ||
+                addr.tourism ||
+                addr.leisure ||
+                addr.office ||
+                addr.road ||
+                addr.neighbourhood ||
+                addr.suburb ||
+                addr.village ||
+                `Koordinat ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+
+            const roadAndArea = [
+                addr.road,
+                addr.neighbourhood,
+                addr.suburb || addr.village,
+                addr.city || addr.county
+            ].filter(Boolean);
+
+            return {
+                spot: specificName,
+                address: roadAndArea.length > 0
+                    ? roadAndArea.join(', ')
+                    : (data.display_name || `Koordinat ${lat.toFixed(5)}, ${lon.toFixed(5)}`)
+            };
+        }
+
+        async function getPlaceDetails(lat, lon) {
+            const key = `${lat.toFixed(5)},${lon.toFixed(5)}`;
+            if (placeCache[key]) return placeCache[key];
+
+            try {
+                const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1`;
+                const res = await fetch(url, { headers: { 'Accept-Language': 'id' } });
+                if (!res.ok) throw new Error('HTTP error');
+                const data = await res.json();
+                const info = extractExactPlace(data, lat, lon);
+                placeCache[key] = info;
+                return info;
+            } catch {
+                return {
+                    spot: `Titik ${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+                    address: `${lat.toFixed(5)}, ${lon.toFixed(5)}`
+                };
+            }
+        }
+
+        function focusDevice(lat, lon, id) {
+            map.setView([lat, lon], 17);
+            if (deviceMarkers[id]) deviceMarkers[id].openPopup();
+        }
+
+        async function deleteDevice(id, name, event) {
+            event.stopPropagation();
+            if (!confirm(`Hapus peserta "${name}" dari peta dan database?`)) return;
+
+            try {
+                const res = await fetch(`/api/device/${id}`, { method: 'DELETE' });
+                if (!res.ok) throw new Error('Gagal menghapus');
+
+                if (deviceMarkers[id]) { map.removeLayer(deviceMarkers[id]); delete deviceMarkers[id]; }
+                if (deviceTrails[id]) { map.removeLayer(deviceTrails[id]); delete deviceTrails[id]; }
+                await refreshPlaces();
+            } catch (err) {
+                alert('Gagal menghapus peserta.');
+                console.error(err);
+            }
+        }
+
+        async function refreshPlaces() {
+            try {
+                const res = await fetch('/api/devices');
+                const devices = await res.json();
+
+                document.getElementById('count-badge').textContent = `${devices.length} Titik`;
+                const listEl = document.getElementById('place-list');
+                const tpl = document.getElementById('device-card-template');
+                listEl.innerHTML = '';
+
+                if (devices.length === 0) {
+                    listEl.innerHTML = '<p>Belum ada perangkat terdaftar.</p>';
+                }
+
+                const activeIds = new Set(devices.map(d => d.id));
+                Object.keys(deviceMarkers).forEach(id => {
+                    if (!activeIds.has(Number(id))) { map.removeLayer(deviceMarkers[id]); delete deviceMarkers[id]; }
+                });
+                Object.keys(deviceTrails).forEach(id => {
+                    if (!activeIds.has(Number(id))) { map.removeLayer(deviceTrails[id]); delete deviceTrails[id]; }
+                });
+
+                const validCoords = [];
+
+                for (const dev of devices) {
+                    const lat = parseFloat(dev.latitude);
+                    const lon = parseFloat(dev.longitude);
+                    const hasCoord = !isNaN(lat) && !isNaN(lon) && !(lat === 0 && lon === 0);
+                    const kelasText = dev.kelas || '-';
+
+                    const place = hasCoord
+                        ? await getPlaceDetails(lat, lon)
+                        : { spot: 'Belum ada lokasi', address: 'Koordinat belum tersedia' };
+
+                    const popupHtml = `
+                        <div style="min-width:180px;">
+                            <b>📍 ${dev.owner_name}</b><br>
+                            <div style="margin:2px 0;font-size:12px;">Kelas: <b>${kelasText}</b></div>
+                            <div style="margin:4px 0;font-weight:bold;">${place.spot}</div>
+                            <div style="margin-bottom:4px;font-size:12px;">${place.address}</div>
+                            <small>Koord: ${hasCoord ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : '-'}</small><br>
+                            <small>Status: ${dev.status}</small><br>
+                            ${hasCoord ? `<a href="https://www.google.com/maps?q=${lat},${lon}" target="_blank">Buka di Google Maps</a>` : ''}
+                        </div>
+                    `;
+
+                    const labelText = hasCoord ? `${dev.owner_name} (${kelasText}) • ${place.spot}` : `${dev.owner_name} (${kelasText})`;
+
+                    if (hasCoord) {
+                        const newCoord = [lat, lon];
+                        validCoords.push(newCoord);
+
+                        if (!deviceMarkers[dev.id]) {
+                            deviceMarkers[dev.id] = L.marker(newCoord, { zIndexOffset: 1000 })
+                                .addTo(map)
+                                .bindTooltip(labelText, {
+                                    permanent: true,
+                                    direction: 'top',
+                                    offset: [0, -28],
+                                    className: 'device-label'
+                                })
+                                .bindPopup(popupHtml);
+
+                            deviceTrails[dev.id] = L.polyline([newCoord], {
+                                color: getDeviceColor(dev.id),
+                                weight: 4,
+                                opacity: 0.9
+                            }).addTo(map);
+                        } else {
+                            animateMarkerMove(deviceMarkers[dev.id], newCoord, 800);
+                            deviceMarkers[dev.id]
+                                .setTooltipContent(labelText)
+                                .setPopupContent(popupHtml);
+
+                            const trail = deviceTrails[dev.id];
+                            const pts = trail.getLatLngs();
+                            const lastPt = pts[pts.length - 1];
+                            if (!lastPt || lastPt.lat !== lat || lastPt.lng !== lon) {
+                                trail.addLatLng(newCoord);
+                            }
+                        }
+                    }
+
+                    const clone = tpl.content.cloneNode(true);
+                    const card = clone.querySelector('.place-item');
+                    card.querySelector('[data-field="name"]').textContent = `📍 ${dev.owner_name}`;
+                    card.querySelector('[data-field="kelas"]').textContent = kelasText;
+                    card.querySelector('[data-field="spot"]').textContent = place.spot;
+                    card.querySelector('[data-field="address"]').textContent = place.address;
+                    card.querySelector('[data-field="status"]').textContent = dev.status;
+                    card.querySelector('[data-field="coords"]').textContent = hasCoord ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : 'Belum ada lokasi';
+
+                    card.querySelector('[data-action="delete"]').addEventListener('click', (e) => deleteDevice(dev.id, dev.owner_name, e));
+                    if (hasCoord) {
+                        card.addEventListener('click', () => focusDevice(lat, lon, dev.id));
+                    }
+                    listEl.appendChild(clone);
+                }
+
+                if (firstLoad && validCoords.length > 0) {
+                    map.fitBounds(validCoords, { padding: [40, 40], maxZoom: 17 });
+                    firstLoad = false;
+                }
+            } catch (err) {
+                console.error('Gagal mengambil /api/devices:', err);
+            }
+        }
+
+        refreshPlaces();
+        setInterval(refreshPlaces, 2000);
+    </script>
+</body>
+</html>
